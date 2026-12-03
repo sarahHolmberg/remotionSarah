@@ -37,6 +37,7 @@ Every caption is an object: {"id": n, "text": "...", "from": t, "to": t, "cells"
 - If the speaker dictates a caption ("Caption, ..."), write it as clean text with normal capitals and punctuation, without changing its meaning. "hashtag dance" = #dance, "at sign" / "at" before a name = @. EVERY time the person's name (or part of it) is mentioned in the caption, write @username instead ("Lena XR killing it" -> "@lenaxr killing it").
 - If the speaker dictates no caption, use "caption": "". Never invent a caption.
 - The name caption (id 1) keeps the name as written normally, not the username.
+- TEST VIDEOS: if the speaker says this is a test ("test", "this is a test", "test video"), add "test": true as the last field of the JSON. A test is checked by a person and never posted. If the speaker does not say it, leave "test" out completely.
 
 === 6. FIXED PARTS (copy exactly, then insert your captions, the post caption and the username) ===
 Use "video.mp4" for video.file unless the speaker names the video file.
@@ -74,7 +75,7 @@ Use "video.mp4" for video.file unless the speaker names the video file.
   "caption": "...the post caption, or empty...",
   "username": "...the dancer's username, never empty..."
 }
-Do not add, rename or remove any field. Do not add any field that is not shown here (except the optional "tail" on a caption). The mascot is the program's default style, so no field is needed to turn it on.
+Do not add, rename or remove any field. Do not add any field that is not shown here (except the optional "tail" on a caption, and "test": true for a test video, see section 5). The mascot is the program's default style, so no field is needed to turn it on.
 
 === 7. OPTIONAL SETTINGS ===
 Keep the values above unless the speaker clearly asks for a change:

@@ -193,7 +193,8 @@ const Parrot = () => {
         return setStep("error");
       }
       buzz();
-      mailRenderStarted("Parrot, Send", {Task: task.name, "Task id": task.taskId}); // the server starts rendering it now
+      const d = await r.json().catch(() => ({}));
+      if (!d.test) mailRenderStarted("Parrot, Send", {Task: task.name, "Task id": task.taskId}); // the server starts rendering it now (tests are only reviewed)
       say(`Sent ${task.name} 🦜`);
       next();
     } catch (e) {

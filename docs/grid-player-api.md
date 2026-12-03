@@ -32,6 +32,17 @@ Form fields (names are exact and case-sensitive):
               It should contain the dancer's name and, when known, their Instagram username
               (e.g. "username lena underscore xr"), plus the caption text if there is one ("Caption, ...").
 
+  creator     RECOMMENDED  text, up to 80 characters
+              The name of the person who made this video (shown on the comic editor's task board and when a test
+              is reviewed). Send it with every video.
+
+  test        OPTIONAL  text "true" (or "1" / "yes")
+              Marks a TEST video: it goes through Parrot like any other, but it is never rendered for posting or
+              posted. It appears under "Tests to review" in the comic editor, where it is opened in the editor to
+              check that the person making it did everything right. Leave it out for normal videos.
+              (A video also counts as a test when its script has "test": true, which the AI adds when the
+              transcript says it is a test.)
+
   video       REQUIRED  file
               The original MP4, unchanged (no re-encoding or compression; it is stored byte for byte).
               Part content type video/mp4, filename ending in .mp4. Maximum 13 MB = 13,631,488 bytes.
@@ -62,6 +73,7 @@ Every response body is JSON. Decide by "code"; "message" is a human-readable exp
                                      Tell the user "the server's storage is full, try again later"; space frees up
                                      as videos get posted. Retrying every few hours is fine.
   HTTP 409  code "SLOTS_FULL"        Every posting slot for the next 25 days is taken. Retry the next day.
+                                     (Never for test videos: they are not posted.)
   HTTP 503  code "NOT_READY"         The server is missing a setting (INBOX_KEY or Instagram). Alert the developer;
                                      retrying later is fine.
   Any other 5xx, a timeout, or no response
@@ -80,6 +92,8 @@ HTTP 200 {"ok": true, "taskId": "...", "status": "...", ...}
   "making"        the comic video is being rendered
   "scheduled"     Reel + Story are scheduled; extra field "publishAt" (ISO 8601, UTC)
   "posted"        both are posted; extra field "permalink" (the Reel), when available
+  "review"        a TEST video with its script, waiting to be checked in the comic editor
+  "reviewed"      a TEST video that was checked (its video is deleted)
   "failed"        something went wrong after the script came in; extra field "error". It shows in the comic
                   editor with a Retry button.
 HTTP 404 code "NOT_FOUND" (unknown taskId).   HTTP 401 code "WRONG_KEY".

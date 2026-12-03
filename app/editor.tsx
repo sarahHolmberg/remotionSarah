@@ -12,7 +12,7 @@ import {DEFAULTS as MASCOT_DEFAULTS, SLIDERS as MASCOT_SLIDERS} from "../src/mas
 import {InboxBar} from "./inbox";
 import {SimpleView} from "./simple";
 import {TaskBoard} from "./board";
-import {installErrorLog} from "./errors";
+import {apiFetch, installErrorLog, logError} from "./errors";
 
 installErrorLog();
 
@@ -53,7 +53,8 @@ const Slider = ({label, value, min, max, step, show, onChange, disabled}: {label
   </div>
 );
 
-const Editor = ({onSimple}: {onSimple: () => void}) => {
+type Review = {taskId: string; name: string; creator: string};
+const Editor = ({onSimple, review, onReviewed}: {onSimple: () => void; review?: Review | null; onReviewed?: () => void}) => {
   console.log("[Editor] 2. component rendering");
   const [text, setText] = useState(() => {
     try {
@@ -266,7 +267,20 @@ const Editor = ({onSimple}: {onSimple: () => void}) => {
             </button>
           </div>
 
-          <InboxBar />
+          {review ? (
+            // reviewing a test video from the task board: who made it, and "Mark reviewed" when it's checked
+            <div className="inbox" style={{background: "#e3eeff"}}>
+              <b>Reviewing test:</b> {review.name}
+              <span className="hint">
+                {review.creator ? `made by ${review.creator}` : "maker unknown"} · {review.taskId}
+              </span>
+              <button className="btn" onClick={onReviewed}>
+                Mark reviewed ✓
+              </button>
+            </div>
+          ) : (
+            <InboxBar />
+          )}
           <div className="body cols">
             {/* left: the files and the JSON */}
             <div className="stack">
@@ -457,7 +471,7 @@ const Editor = ({onSimple}: {onSimple: () => void}) => {
         {/* the preview, right next to the editor (one under the other on a narrow screen) */}
         <div className="pv">
           <Boundary>
-            <Preview embedded />
+            <Preview embedded noPosting={!!review} />
           </Boundary>
         </div>
       </div>
@@ -489,6 +503,31 @@ console.log(`[Editor] 0. mounting (root element ${rootEl ? "found" : "MISSING"})
 const App = () => {
   const [advanced, setAdvanced] = useState(false);
   const [pane, setPane] = useState(false);
+  const [review, setReview] = useState<Review | null>(null);
+  // a test from the board: its script and video go where the editor reads them, then the editor opens (behind its password)
+  const openReview = async (t: {taskId: string; name: string}) => {
+    try {
+      const sr = await apiFetch(`/api/tasks/${encodeURIComponent(t.taskId)}/script`, {cache: "no-store"}, "Review: load the script");
+      if (!sr.ok) throw new Error(`the script could not be loaded (${sr.status})`);
+      const d = await sr.json();
+      const vr = await apiFetch(`/api/tasks/${encodeURIComponent(t.taskId)}/video`, {cache: "no-store"}, "Review: load the video");
+      if (!vr.ok) throw new Error(`the video could not be loaded (${vr.status})`);
+      await saveVideo(new File([await vr.blob()], `test-${t.taskId}.mp4`, {type: "video/mp4"}));
+      localStorage.setItem(STORE_KEY, JSON.stringify(d.script, null, 2));
+      setReview({taskId: d.taskId, name: d.name, creator: d.creator});
+      await unlock();
+    } catch (e) {
+      logError("Review: open a test", e);
+      alert(`Couldn't open this test: ${(e as Error).message}`);
+    }
+  };
+  const markReviewed = async () => {
+    if (!review || !confirm(`Mark "${review.name}" as reviewed? Its video is then deleted.`)) return;
+    const r = await apiFetch(`/api/tasks/${encodeURIComponent(review.taskId)}/reviewed`, {method: "POST"}, "Review: mark reviewed").catch(() => null);
+    if (!r?.ok) return alert("Couldn't mark it reviewed. Use Copy error log on the board to see why.");
+    setReview(null);
+    setAdvanced(false);
+  };
   const unlock = async () => {
     try {
       const r = await fetch("/background-auth/check", {cache: "no-store"});
@@ -501,10 +540,10 @@ const App = () => {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [advanced]);
-  if (advanced) return <Editor onSimple={() => setAdvanced(false)} />;
+  if (advanced) return <Editor onSimple={() => (setAdvanced(false), setReview(null))} review={review} onReviewed={markReviewed} />;
   return (
     <>
-      <TaskBoard onStudio={() => setPane(true)} />
+      <TaskBoard onStudio={() => setPane(true)} onReview={openReview} />
       {/* the side pane: stays mounted (only hidden) so what was typed in the Studio is kept */}
       <div className={`scrim${pane ? " on" : ""}`} onClick={() => setPane(false)} aria-hidden="true" />
       <aside className={`pane${pane ? " on" : ""}`} aria-hidden={!pane}>

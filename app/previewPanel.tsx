@@ -56,7 +56,8 @@ const parse = (text: string): {spec?: Spec; errors: string[]} => {
 };
 
 // embedded = shown inside the editor page: the video is sized to the pane instead of the window
-export const Preview = ({embedded = false}: {embedded?: boolean}) => {
+// noPosting: hide the Instagram / Buffer panels (while a test video is reviewed: tests are never posted)
+export const Preview = ({embedded = false, noPosting = false}: {embedded?: boolean; noPosting?: boolean}) => {
   console.log("[Preview] 3. component rendering");
   const [text, setText] = useState(() => {
     try {
@@ -318,8 +319,8 @@ export const Preview = ({embedded = false}: {embedded?: boolean}) => {
       ) : (
         <span style={{fontSize: 13, color: "#ff7a7a"}}>The JSON can't be read right now, so the bubbles can't be edited here.</span>
       )}
-      <PostToInstagram exported={exported} seconds={m.seconds} startCaption={raw?.caption} startTag={raw?.username} />
-      {exported && <SendToBuffer startCaption={raw?.caption} />}
+      {!noPosting && <PostToInstagram exported={exported} seconds={m.seconds} startCaption={raw?.caption} startTag={raw?.username} />}
+      {!noPosting && exported && <SendToBuffer startCaption={raw?.caption} />}
       {renderLog.length > 0 && (
         <pre style={{margin: 0, maxWidth: "90vw", maxHeight: 160, overflow: "auto", fontSize: 11, background: "#1e1830", padding: 8}}>{renderLog.join("\n")}</pre>
       )}

@@ -9,6 +9,9 @@
 // a local folder is used and the processing runs in this process.
 //
 // Status of a task: needs_script -> queued -> making -> scheduled -> posted, or failed (with "error").
+// TEST videos (grid player field test=true, or "test": true in the script) are never rendered or posted:
+// needs_script -> review (on the board under "Tests to review", opened in the background editor) -> reviewed.
+// Every task also carries "creator": the name of the person who made the video (grid player field creator).
 //
 // Grid player (header "Authorization: Bearer <INBOX_KEY>"):
 //   POST /api/tasks            form: taskId, transcript, video (mp4, max 13 MB) -> 202 ACCEPTED / 200 DUPLICATE / errors with "code"
@@ -167,6 +170,8 @@ export const makeTasks = ({root, publicDir, distDir, render, authorized}) => {
     const taskId = String(form.get("taskId") ?? "");
     const transcript = form.get("transcript");
     const video = form.get("video");
+    const creator = String(form.get("creator") ?? "").trim().slice(0, 80); // who made the video
+    const isTest = /^(1|true|yes)$/i.test(String(form.get("test") ?? "").trim()); // a test video: reviewed, never posted
     if (!ID.test(taskId)) return fail(res, 400, "BAD_REQUEST", 'taskId is missing or invalid (letters, digits, "-" and "_", 1 to 64).');
     const old = await store.get(taskId);
     if (old) return send(res, 200, {ok: true, code: "DUPLICATE", taskId, status: old.status});
@@ -182,11 +187,13 @@ export const makeTasks = ({root, publicDir, distDir, render, authorized}) => {
     if (onCloud()) {
       const used = await bucketBytes();
       if (used + buf.length > LIMIT) return fail(res, 507, "STORAGE_FULL", "The server's storage is full; try again later.", {usedBytes: used, limitBytes: LIMIT, incomingBytes: buf.length});
-      if (!(await nextFreeSlot())) return fail(res, 409, "SLOTS_FULL", "Every posting time for the next 25 days is taken.");
+      if (!isTest && !(await nextFreeSlot())) return fail(res, 409, "SLOTS_FULL", "Every posting time for the next 25 days is taken.");
     }
     const t = {
       taskId,
       name: funnyName(taskId),
+      creator,
+      test: isTest,
       status: "needs_script",
       transcript: transcript.trim(),
       durationSeconds: seconds,
@@ -197,7 +204,7 @@ export const makeTasks = ({root, publicDir, distDir, render, authorized}) => {
       order: Date.now(),
     };
     await store.put(taskId, t);
-    log(`${taskId} (${t.name}): received, ${(buf.length / 1e6).toFixed(1)} MB, ${seconds.toFixed(1)} s; waiting for a script`);
+    log(`${taskId} (${t.name})${isTest ? " TEST" : ""}${creator ? ` by ${creator}` : ""}: received, ${(buf.length / 1e6).toFixed(1)} MB, ${seconds.toFixed(1)} s; waiting for a script`);
     send(res, 202, {ok: true, code: "ACCEPTED", taskId, status: t.status});
   };
 
@@ -244,6 +251,13 @@ export const makeTasks = ({root, publicDir, distDir, render, authorized}) => {
       const problem = scriptProblem(script);
       if (problem) return send(res, 400, {error: problem});
       script.username = script.username.replace(/^@/, "");
+      if (script.test === true || t.test) {
+        // a test: kept for review in the background editor, never rendered or posted
+        Object.assign(t, {script, test: true, status: "review", claim: null, scriptAt: new Date().toISOString()});
+        await store.put(id, t);
+        log(`${id} (${t.name}): script in, TEST, waiting for review`);
+        return send(res, 200, {ok: true, test: true});
+      }
       Object.assign(t, {script, status: "queued", claim: null, scriptAt: new Date().toISOString()});
       await store.put(id, t);
       await enqueue(t);
@@ -295,10 +309,10 @@ export const makeTasks = ({root, publicDir, distDir, render, authorized}) => {
       if (req.method === "GET" && p === "/api/tasks") {
         // every unfinished task (oldest first), and the 40 latest finished ones (newest first): the editor's task board
         const ts = await Promise.all((await all()).map(refresh));
-        const done = (t) => t.status === "scheduled" || t.status === "posted";
+        const done = (t) => t.status === "scheduled" || t.status === "posted" || t.status === "reviewed";
         const open = ts.filter((t) => !done(t)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         const finished = ts.filter(done).sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "")).slice(0, 40);
-        const card = (t) => ({...publicStatus(t), name: t.name, receivedAt: t.createdAt, scriptAt: t.scriptAt, doneAt: t.doneAt, durationSeconds: t.durationSeconds, stuck: isStuck(t)});
+        const card = (t) => ({...publicStatus(t), name: t.name, creator: t.creator ?? "", test: !!t.test, receivedAt: t.createdAt, scriptAt: t.scriptAt, doneAt: t.doneAt, durationSeconds: t.durationSeconds, stuck: isStuck(t)});
         return send(res, 200, {tasks: [...open, ...finished].map(card), counts: {open: open.length, finished: ts.filter(done).length}});
       }
       const retry = /^\/api\/tasks\/([A-Za-z0-9_-]{1,64})\/retry$/.exec(p);
@@ -309,6 +323,30 @@ export const makeTasks = ({root, publicDir, distDir, render, authorized}) => {
         await store.put(t.taskId, t);
         if (t.script) await enqueue(t);
         return send(res, 200, publicStatus(t));
+      }
+      // reviewing a test in the background editor: its script, its video, and "Mark reviewed"
+      const rev = /^\/api\/tasks\/([A-Za-z0-9_-]{1,64})\/(script|video|reviewed)$/.exec(p);
+      if (rev) {
+        const t = await store.get(rev[1]);
+        if (!t) return fail(res, 404, "NOT_FOUND", "Unknown taskId.");
+        if (req.method === "GET" && rev[2] === "script") {
+          if (!t.script) return fail(res, 409, "NO_SCRIPT", "This task has no script yet.");
+          return send(res, 200, {script: t.script, name: t.name, creator: t.creator ?? "", test: !!t.test, taskId: t.taskId});
+        }
+        if (req.method === "GET" && rev[2] === "video") {
+          if (t.status === "reviewed" || t.status === "scheduled" || t.status === "posted") return fail(res, 410, "GONE", "This task's video was already deleted.");
+          const buf = await loadVideo(t);
+          res.writeHead(200, {"Content-Type": "video/mp4", "Content-Length": buf.length, "Cache-Control": "no-store"});
+          return res.end(buf);
+        }
+        if (req.method === "POST" && rev[2] === "reviewed") {
+          if (t.status !== "review") return fail(res, 409, "NOT_IN_REVIEW", "Only a test waiting for review can be marked reviewed.");
+          Object.assign(t, {status: "reviewed", doneAt: new Date().toISOString()});
+          await store.put(t.taskId, t);
+          await dropVideo(t).catch((e) => log(`${t.taskId}: could not delete the test video: ${e.message}`));
+          log(`${t.taskId} (${t.name}): test reviewed`);
+          return send(res, 200, publicStatus(t));
+        }
       }
       fail(res, 404, "NOT_FOUND", "unknown tasks request");
     })().catch((e) => {
